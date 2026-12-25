@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Teranga Amis</title>
+<style>
+body{max-width:460px;margin:auto;padding:16px;font:16px/1.45 system-ui,sans-serif;background:#fff;color:#14301f}
+h1{color:#c4162a;border-bottom:5px solid #13733b}
+input,select,button{font:inherit;padding:10px;margin:4px 4px 4px 0;border-radius:10px;border:2px solid #13733b}
+button{background:#c4162a;border-color:#c4162a;color:#fff}
+div.c{background:#eef7f0;border-radius:14px;padding:12px;margin:8px 0}
+[hidden]{display:none}
+</style></head><body>
+<h1>Teranga Amis</h1><p id="info" role="status"></p>
+<section id="entree">
+<input id="email" type="email" placeholder="E-mail" aria-label="E-mail">
+<input id="mdp" type="password" placeholder="Mot de passe" aria-label="Mot de passe">
+<button id="connexion">Se connecter</button><button id="inscription">Créer un compte</button>
+</section>
+<section id="appli" hidden>
+<button id="sortir">Se déconnecter</button>
+<div class="c"><input id="nom" placeholder="Prénom" maxlength="30"><input id="ville" placeholder="Ville" maxlength="40">
+<select id="gout"><option>Photo</option><option>Football</option><option>Musique</option><option>Cuisine</option></select>
+<label><input id="adulte" type="checkbox"> J’ai 18 ans ou plus</label><br><button id="enregistrer">Enregistrer mon profil</button></div>
+<div id="gens"></div>
+<div id="chat" class="c" hidden><b id="avec"></b><div id="fil"></div><input id="texte" maxlength="500" placeholder="Ton message"><button id="envoyer">Envoyer</button><br><label>Envoyer une photo <input id="photo" type="file" accept="image/*"></label></div>
+</section>
+<script type="module">
+const V="https://www.gstatic.com/firebasejs/10.12.2/";
+const {initializeApp}=await import(V+"firebase-app.js");
+const A=await import(V+"firebase-auth.js");
+const F=await import(V+"firebase-firestore.js");
+// Colle ici la configuration donnée par la console Firebase
+const config={apiKey:"AIzaSyA4SJ8aXmsls-na9XSDWh0i2AXPQcCXdOc",authDomain:"teranga-amis-6e830.firebaseapp.com",projectId:"teranga-amis-6e830",appId:"1:898584864861:web:95e683807f7b58149885b4"};
+const app=initializeApp(config),auth=A.getAuth(app),db=F.getFirestore(app);
+const $=id=>document.getElementById(id);
+const dire=t=>$("info").textContent=t;
+const essai=f=>async()=>{try{await f()}catch(e){dire("Action impossible : "+(e.code||e.message))}};
+let moi,courant,stopChat,stops=[];
+const paire=u=>[moi,u].sort().join("_");
+
+$("inscription").onclick=essai(async()=>{const c=await A.createUserWithEmailAndPassword(auth,$("email").value,$("mdp").value);await A.sendEmailVerification(c.user);await A.signOut(auth);dire("Vérifie ton e-mail, puis connecte-toi.")});
+$("connexion").onclick=essai(async()=>{const c=await A.signInWithEmailAndPassword(auth,$("email").value,$("mdp").value);if(!c.user.emailVerified){await A.signOut(auth);dire("E-mail pas encore vérifié.")}});
+$("sortir").onclick=()=>A.signOut(auth);
+
+A.onAuthStateChanged(auth,u=>{
+ stops.forEach(s=>s());stops=[];fermer();$("gens").textContent="";
+ const dedans=!!u&&u.emailVerified;
+ $("entree").hidden=dedans;$("appli").hidden=!dedans;
+ if(!dedans)return;
+ moi=u.uid;dire("");
+ essai(async()=>{const d=(await F.getDoc(F.doc(db,"users",moi))).data();if(d){for(const k of ["nom","ville","gout"])$(k).value=d[k];$("adulte").checked=d.adulte}await lister()})();
+});
+$("enregistrer").onclick=essai(async()=>{await F.setDoc(F.doc(db,"users",moi),{nom:$("nom").value.trim(),ville:$("ville").value.trim(),gout:$("gout").value,adulte:$("adulte").checked});dire("Profil enregistré.")});
+
+function bouton(parent,nom,action){const b=document.createElement("button");b.textContent=nom;b.onclick=essai(action);parent.append(b)}
+async function lister(){
+ stops.forEach(s=>s());stops=[];$("gens").textContent="";
+ const bloques=(await F.getDocs(F.collection(db,"users",moi,"bloques"))).docs.map(d=>d.id);
+ const tous=await F.getDocs(F.query(F.collection(db,"users"),F.limit(50)));
+ tous.forEach(p=>{
+  if(p.id===moi||bloques.includes(p.id))return;
+  const d=p.data(),c=document.createElement("div"),t=document.createElement("p"),z=document.createElement("div");
+  c.className="c";t.textContent=d.nom+", "+d.ville+" ("+d.gout+")";c.append(t,z);$("gens").append(c);
+  const ref=F.doc(db,"demandes",paire(p.id));
+  stops.push(F.onSnapshot(ref,s=>{
+   z.textContent="";const q=s.data();
+   if(!q)bouton(z,"Demander en ami",()=>F.setDoc(ref,{de:moi,statut:"attente"}));
+   else if(q.statut==="accepte")bouton(z,"Discuter",()=>ouvrir(p.id,d.nom));
+   else if(q.de===moi)z.append("Demande envoyée ");
+   else bouton(z,"Accepter",()=>F.updateDoc(ref,{statut:"accepte"}));
+   bouton(z,"Bloquer",async()=>{await F.setDoc(F.doc(db,"users",moi,"bloques",p.id),{});fermer();await lister()});
+   bouton(z,"Signaler",async()=>{const r=prompt("Pourquoi ?");if(!r)return;await F.addDoc(F.collection(db,"signalements"),{par:moi,contre:p.id,raison:r.slice(0,500)});dire("Signalement envoyé.")});
+  },()=>{z.textContent="Indisponible"}));
+ });
+}
+function fermer(){if(stopChat)stopChat();stopChat=null;$("chat").hidden=true;$("fil").textContent=""}
+function ouvrir(uid,nom){
+ fermer();courant=paire(uid);$("chat").hidden=false;$("avec").textContent="Discussion avec "+nom;
+ const q=F.query(F.collection(db,"chats",courant,"messages"),F.orderBy("at","desc"),F.limit(50));
+ stopChat=F.onSnapshot(q,s=>{$("fil").textContent="";s.docs.reverse().forEach(m=>{const x=m.data(),p=document.createElement("p");p.textContent=(x.de===moi?"Toi : ":nom+" : ")+(x.texte||"");
+  if(x.photo){const i=document.createElement("img");i.src=x.photo;i.alt="Photo reçue ou envoyée";i.style.cssText="display:block;max-width:100%";p.append(i);
+   if(x.de!==moi)bouton(p,"Signaler la photo",async()=>{await F.addDoc(F.collection(db,"signalements"),{par:moi,contre:uid,raison:"Photo : "+m.ref.path});dire("Photo signalée.")})}
+  $("fil").append(p)})},e=>dire("Discussion indisponible : "+e.code));
+}
+$("envoyer").onclick=essai(async()=>{const t=$("texte").value.trim();if(!t)return;await F.addDoc(F.collection(db,"chats",courant,"messages"),{de:moi,texte:t,at:F.serverTimestamp()});$("texte").value=""});
+$("photo").onchange=essai(async()=>{
+ const f=$("photo").files[0],id=courant;if(!f)return;
+ const img=await createImageBitmap(f),k=Math.min(1,800/Math.max(img.width,img.height)),c=document.createElement("canvas");
+ c.width=Math.round(img.width*k);c.height=Math.round(img.height*k);c.getContext("2d").drawImage(img,0,0,c.width,c.height);
+ const data=c.toDataURL("image/jpeg",0.7);$("photo").value="";
+ if(data.length>200000){dire("Photo trop lourde, choisis-en une autre.");return}
+ await F.addDoc(F.collection(db,"chats",id,"messages"),{de:moi,photo:data,at:F.serverTimestamp()});
+});
+</script></body></html>
